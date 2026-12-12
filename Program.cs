@@ -654,8 +654,7 @@ namespace IsoInstaller
             CDReader cd = disc as CDReader;
             if (cd != null)
             {
-                try { var boot = cd.BootImageLocation; info.HasElTorito = true; }
-                catch { info.HasElTorito = false; }
+                info.HasElTorito = DetectElTorito(cd);
             }
 
             HashSet<string> files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -709,6 +708,46 @@ namespace IsoInstaller
             bool live = files.Any(f => f.EndsWith(".squashfs", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".sfs", StringComparison.OrdinalIgnoreCase))
                         || hasDir("\\casper") || hasDir("\\live");
             info.HasLinuxKernel = vmlinuz || (initrd && live) || hasDir("\\casper") || hasDir("\\live");
+        }
+
+        private static bool DetectElTorito(CDReader cd)
+        {
+            // DiscUtils API differs across versions; use reflection safely.
+            try
+            {
+                var prop = cd.GetType().GetProperty("BootImageLocation");
+                if (prop != null)
+                {
+                    object val = prop.GetValue(cd, null);
+                    if (val != null)
+                    {
+                        // Some versions return a struct/value; if it has Start property > 0 it's valid.
+                        var startProp = val.GetType().GetProperty("Start");
+                        if (startProp != null)
+                        {
+                            object startVal = startProp.GetValue(val, null);
+                            if (startVal is int) return (int)startVal > 0;
+                            if (startVal is long) return (long)startVal > 0;
+                        }
+                        return true;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                var prop = cd.GetType().GetProperty("HasBootImage");
+                if (prop != null)
+                {
+                    object val = prop.GetValue(cd, null);
+                    if (val is bool) return (bool)val;
+                }
+            }
+            catch { }
+
+            // Fallback: common boot catalog / boot files are checked elsewhere.
+            return false;
         }
 
         private static void SafeEnum(Func<IEnumerable<string>> source, Action<string> action)
