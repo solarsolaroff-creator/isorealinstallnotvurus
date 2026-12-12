@@ -969,6 +969,7 @@ namespace IsoInstaller
     public class BootService
     {
         public string CreatedBcdGuid { get; private set; }
+        private string _isoPathForName;
 
         public enum FirmwareKind { Unknown, Bios, Uefi }
 
@@ -1026,6 +1027,12 @@ namespace IsoInstaller
 
         public void ConfigureBoot(string targetPartitionLetter, string isoEfiPath, Action<string> log)
         {
+            ConfigureBoot(targetPartitionLetter, isoEfiPath, null, log);
+        }
+
+        public void ConfigureBoot(string targetPartitionLetter, string isoEfiPath, string isoSourcePath, Action<string> log)
+        {
+            _isoPathForName = isoSourcePath;
             FirmwareKind firmware = DetectFirmware(log);
             string letter = targetPartitionLetter.TrimEnd(':').ToUpperInvariant();
 
@@ -1037,6 +1044,42 @@ namespace IsoInstaller
             {
                 ConfigureBios(letter, log);
             }
+        }
+
+        private static string DeriveDisplayName(string isoPath)
+        {
+            try
+            {
+                string name = Path.GetFileNameWithoutExtension(isoPath ?? "ISO");
+                if (string.IsNullOrWhiteSpace(name)) name = "ISO";
+                name = Regex.Replace(name, @"[\._\-]+", " ").Trim();
+                name = Regex.Replace(name, @"\s+", " ");
+                if (name.Length > 48) name = name.Substring(0, 48).Trim();
+                if (string.IsNullOrWhiteSpace(name)) name = "ISO";
+                return name;
+            }
+            catch { return "ISO Installer"; }
+        }
+
+        private static string GetPreferredEfiName()
+        {
+            try
+            {
+                if (Environment.Is64BitOperatingSystem)
+                {
+                    string arch = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "").ToUpperInvariant();
+                    string arch2 = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? "").ToUpperInvariant();
+                    if (arch.Contains("ARM") || arch2.Contains("ARM")) return "BOOTAA64.EFI";
+                    return "BOOTX64.EFI";
+                }
+                else
+                {
+                    string arch = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "").ToUpperInvariant();
+                    if (arch.Contains("ARM")) return "BOOTARM.EFI";
+                    return "BOOTIA32.EFI";
+                }
+            }
+            catch { return "BOOTX64.EFI"; }
         }
 
         private void ConfigureUefi(string letter, string isoEfiPath, Action<string> log)
@@ -1051,9 +1094,9 @@ namespace IsoInstaller
 
             log("Используем EFI-загрузчик: " + efiPath);
 
-            // Для UEFI создаём запись osloader, указывающую на устройство-раздел и путь к .efi
+            string displayName = DeriveDisplayName(_isoPathForName ?? isoEfiPath ?? "ISO");
             ProcessResult create = ProcessRunner.Run("bcdedit.exe",
-                "/create /d \"Linux ISO (IsoInstaller)\" /application osloader",
+                "/create /d \"" + displayName + "\" /application osloader",
                 log);
             if (!create.Success)
                 throw new InvalidOperationException("Не удалось создать запись BCD: " + (create.Output ?? "") + "\n" + (create.Error ?? ""));
@@ -1068,12 +1111,11 @@ namespace IsoInstaller
             RunBcd(" /set " + guid + " device partition=" + letter + ":", log);
             RunBcd(" /set " + guid + " osdevice partition=" + letter + ":", log);
             RunBcd(" /set " + guid + " path " + efiPath, log);
-            RunBcd(" /set " + guid + " systemroot \\EFI", log);
-            RunBcd(" /set " + guid + " description \"Linux ISO (IsoInstaller)\"", log);
+            // Не устанавливаем systemroot \\EFI — это ломает загрузку Linux EFI.
             RunBcd(" /displayorder " + guid + " /addlast", log);
             RunBcd(" /timeout 10", log);
 
-            log("UEFI-запись загрузки добавлена. При перезагрузке выберите \"Linux ISO (IsoInstaller)\".");
+            log("UEFI-запись загрузки добавлена. При перезагрузке выберите \"" + displayName + "\".");
         }
 
         private void ConfigureBios(string letter, Action<string> log)
@@ -1120,8 +1162,9 @@ namespace IsoInstaller
                 if (!hasGrldrMbr) return; // без grldr.mbr BCD bootsector бессмысленен
             }
 
+            string displayName = DeriveDisplayName(_isoPathForName ?? "ISO");
             ProcessResult create = ProcessRunner.Run("bcdedit.exe",
-                "/create /d \"Linux ISO (IsoInstaller)\" /application bootsector",
+                "/create /d \"" + displayName + "\" /application bootsector",
                 log);
             if (!create.Success)
                 throw new InvalidOperationException("Не удалось создать BCD bootsector запись: " + (create.Output ?? "") + "\n" + (create.Error ?? ""));
@@ -1357,7 +1400,7 @@ namespace IsoInstaller
 
                 // Шаг 3: настройка загрузчика
                 Report(progress, 87, "Настройка загрузчика (BCD)...");
-                bootService.ConfigureBoot(tempLetter, iso.DetectedEfiPath, log);
+                bootService.ConfigureBoot(tempLetter, iso.DetectedEfiPath, iso.FilePath, log);
                 bcdConfigured = !string.IsNullOrEmpty(bootService.CreatedBcdGuid);
                 Report(progress, 95, "Загрузчик настроен.");
 
