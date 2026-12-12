@@ -1419,10 +1419,22 @@ namespace IsoInstaller
 
         private static string BuildGrub4DosMenu()
         {
-            // Универсальное меню: несколько типичных вариантов. Пользователь может отредактировать menu.lst при необходимости.
+            // Универсальное меню + частые дистрибутивы (SliTaz, Alpine и т.д.).
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("default 0");
             sb.AppendLine("timeout 10");
+            sb.AppendLine("");
+            sb.AppendLine("title SliTaz (rolling/core) - bzImage");
+            sb.AppendLine("find --set-root /boot/bzImage");
+            sb.AppendLine("kernel /boot/bzImage rw root=/dev/null video=-32 autologin");
+            sb.AppendLine("initrd /boot/rootfs4.gz /boot/rootfs3.gz /boot/rootfs2.gz /boot/rootfs1.gz");
+            sb.AppendLine("boot");
+            sb.AppendLine("");
+            sb.AppendLine("title SliTaz (alternate rootfs path)");
+            sb.AppendLine("find --set-root /boot/bzImage");
+            sb.AppendLine("kernel /boot/bzImage rw root=/dev/null video=-32 autologin");
+            sb.AppendLine("initrd /boot/rootfs.gz");
+            sb.AppendLine("boot");
             sb.AppendLine("");
             sb.AppendLine("title Boot ISOBOOT (auto: Alpine/standard Linux)");
             sb.AppendLine("find --set-root /boot/vmlinuz-lts");
