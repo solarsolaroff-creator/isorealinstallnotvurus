@@ -1173,10 +1173,18 @@ namespace IsoInstaller
 
         private static string FindEfiBootFile(string root, string isoEfiPath, Action<string> log)
         {
+            // Сначала предпочитаем EFI по архитектуре текущей системы (иначе возможен 0xc000007b).
+            string preferred = GetPreferredEfiName();
+            foreach (string c in new[] { "\\EFI\\BOOT\\" + preferred, "\\EFI\\BOOT\\" + preferred.ToLowerInvariant() })
+            {
+                string foundP = FindFileCaseInsensitive(root, c);
+                if (foundP != null) { log("Найден EFI-файл (по архитектуре системы): " + foundP); return ToBcdPath(foundP, root); }
+            }
+
             if (!string.IsNullOrEmpty(isoEfiPath))
             {
                 string found = FindFileCaseInsensitive(root, isoEfiPath);
-                if (found != null) return ToBcdPath(found, root);
+                if (found != null) { log("Найден EFI-файл (из ISO): " + found); return ToBcdPath(found, root); }
             }
 
             string[] candidates = new[]
