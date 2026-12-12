@@ -97,8 +97,9 @@ namespace IsoInstaller
             TableLayoutPanel root = new TableLayoutPanel();
             root.Dock = DockStyle.Fill;
             root.ColumnCount = 1;
-            root.RowCount = 7;
+            root.RowCount = 8;
             root.Padding = new Padding(10);
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -171,6 +172,39 @@ namespace IsoInstaller
             };
             _installButton.Click += InstallButton_Click;
 
+            Button fixBcdButton = new Button
+            {
+                Text = "Исправить загрузчик: удалить старые записи IsoInstaller",
+                Height = 32,
+                Dock = DockStyle.Top,
+                FlatStyle = FlatStyle.Flat
+            };
+            fixBcdButton.Click += (s, e) =>
+            {
+                if (_isWorking) return;
+                DialogResult c = MessageBox.Show(this,
+                    "Удалить старые записи загрузчика, созданные IsoInstaller (включая сломанные)?\nЗапись Windows не будет удалена.",
+                    "Исправление загрузчика",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (c != DialogResult.Yes) return;
+                SetWorking(true);
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        Ui(() => Log("=== Ручная очистка записей IsoInstaller ==="));
+                        BootService.CleanupOldInstallerEntries(msg => Ui(() => Log(msg)));
+                        Ui(() => { Log("Готово. Проверьте bcdedit /enum при необходимости."); MessageBox.Show(this, "Очистка завершена.", "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information); });
+                    }
+                    catch (Exception ex)
+                    {
+                        Ui(() => { Log("Ошибка очистки: " + ex.Message); MessageBox.Show(this, "Ошибка: " + ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error); });
+                    }
+                    finally { Ui(() => SetWorking(false)); }
+                });
+            };
+
             // Progress
             Panel progressPanel = new Panel { Dock = DockStyle.Top, Height = 55 };
             _progressLabel = new Label { Dock = DockStyle.Top, Height = 22, Text = "Готово к работе." };
@@ -214,9 +248,10 @@ namespace IsoInstaller
             root.Controls.Add(infoGroup, 0, 1);
             root.Controls.Add(diskGroup, 0, 2);
             root.Controls.Add(_installButton, 0, 3);
-            root.Controls.Add(progressPanel, 0, 4);
-            root.Controls.Add(logGroup, 0, 5);
-            root.Controls.Add(_completionPanel, 0, 6);
+            root.Controls.Add(fixBcdButton, 0, 4);
+            root.Controls.Add(progressPanel, 0, 5);
+            root.Controls.Add(logGroup, 0, 6);
+            root.Controls.Add(_completionPanel, 0, 7);
 
             Controls.Add(root);
             Controls.Add(_bitnessLabel);
@@ -1036,6 +1071,9 @@ namespace IsoInstaller
             FirmwareKind firmware = DetectFirmware(log);
             string letter = targetPartitionLetter.TrimEnd(':').ToUpperInvariant();
 
+            // Авто-очистка старых записей IsoInstaller, чтобы не копить сломанные пункты.
+            CleanupOldInstallerEntries(log);
+
             if (firmware == FirmwareKind.Uefi)
             {
                 ConfigureUefi(letter, isoEfiPath, log);
@@ -1043,6 +1081,78 @@ namespace IsoInstaller
             else
             {
                 ConfigureBios(letter, log);
+            }
+        }
+
+        public static void CleanupOldInstallerEntries(Action<string> log)
+        {
+            try
+            {
+                log("Проверка старых записей IsoInstaller в BCD...");
+                ProcessResult res = ProcessRunner.Run("bcdedit.exe", "/enum all", null);
+                string text = (res.Output ?? "") + "\n" + (res.Error ?? "");
+                if (string.IsNullOrWhiteSpace(text)) return;
+
+                // Разбиваем на блоки по пустым строкам/идентификаторам
+                string[] lines = text.Replace("\r\n", "\n").Split('\n');
+                string currentGuid = null;
+                bool isInstaller = false;
+                List<string> toDelete = new List<string>();
+                Action flush = () =>
+                {
+                    if (!string.IsNullOrEmpty(currentGuid) && isInstaller && !toDelete.Contains(currentGuid))
+                        toDelete.Add(currentGuid);
+                };
+
+                foreach (string raw in lines)
+                {
+                    string line = raw.Trim();
+                    Match gm = Regex.Match(line, @"^identifier\s+(\{[0-9a-fA-F\-]{36}\})", RegexOptions.IgnoreCase);
+                    if (gm.Success)
+                    {
+                        flush();
+                        currentGuid = gm.Groups[1].Value;
+                        isInstaller = false;
+                        continue;
+                    }
+                    // also lines like "Windows Boot Loader" followed by identifier on next line handled above
+                    if (line.StartsWith("description", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string desc = line.Substring("description".Length).Trim();
+                        if (desc.IndexOf("(IsoInstaller)", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            string.Equals(desc, "Linux ISO (IsoInstaller)", StringComparison.OrdinalIgnoreCase))
+                        {
+                            isInstaller = true;
+                        }
+                    }
+                    if (string.IsNullOrEmpty(line))
+                    {
+                        // block boundary; keep state until next identifier
+                    }
+                }
+                flush();
+
+                if (toDelete.Count == 0)
+                {
+                    log("Старых записей IsoInstaller не найдено.");
+                    return;
+                }
+
+                foreach (string guid in toDelete)
+                {
+                    // Не удаляем текущую запись по умолчанию/bootmgr
+                    if (string.Equals(guid, "{bootmgr}", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(guid, "{current}", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(guid, "{default}", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    log("Удаление старой записи BCD: " + guid);
+                    ProcessResult del = ProcessRunner.Run("bcdedit.exe", "/delete " + guid + " /f", log);
+                    if (!del.Success) log("Не удалось удалить " + guid + " (можно удалить вручную).");
+                }
+            }
+            catch (Exception ex)
+            {
+                log("Авто-очистка BCD пропущена: " + ex.Message);
             }
         }
 
