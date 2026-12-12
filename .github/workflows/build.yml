@@ -1,0 +1,52 @@
+name: Build IsoInstaller
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup NuGet
+        uses: nuget/setup-nuget@v2
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore
+        run: msbuild IsoInstaller.csproj /t:Restore /p:Configuration=Release
+
+      - name: Build
+        run: msbuild IsoInstaller.csproj /p:Configuration=Release /p:Platform=AnyCPU
+
+      - name: Make single EXE (ILRepack)
+        shell: pwsh
+        run: |
+          nuget install ILRepack -Version 2.0.34 -OutputDirectory tools
+          $ilrepack = Get-ChildItem -Path tools -Recurse -Filter ILRepack.exe | Select-Object -First 1 -ExpandProperty FullName
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $dlls = Get-ChildItem -Path bin/Release/net45 -Filter "DiscUtils*.dll" | ForEach-Object { $_.FullName }
+          & $ilrepack /out:out/IsoInstaller.exe /target:winexe /targetplatform:v4 bin/Release/net45/IsoInstaller.exe @dlls
+          Copy-Item bin/Release/net45/*.config out/ -ErrorAction SilentlyContinue
+          Copy-Item README.txt out/ -ErrorAction SilentlyContinue
+          Get-ChildItem out
+
+      - name: Upload single EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: IsoInstaller-win-single-exe
+          path: out/IsoInstaller.exe
+          if-no-files-found: error
+
+      - name: Upload full build (exe + dlls)
+        uses: actions/upload-artifact@v4
+        with:
+          name: IsoInstaller-win-full
+          path: bin/Release/net45/**
+          if-no-files-found: warn

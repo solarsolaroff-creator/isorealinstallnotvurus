@@ -8,8 +8,8 @@
     <AssemblyName>IsoInstaller</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <PlatformTarget>AnyCPU</PlatformTarget>
-    <Deterministic>true</Deterministic>
     <Prefer32Bit>false</Prefer32Bit>
+    <Deterministic>true</Deterministic>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,10 +17,6 @@
     <PackageReference Include="DiscUtils.Udf" Version="0.16.13" />
     <PackageReference Include="DiscUtils.Streams" Version="0.16.13" />
     <PackageReference Include="DiscUtils.Core" Version="0.16.13" />
-    <PackageReference Include="Costura.Fody" Version="3.3.3" />
-    <PackageReference Include="Fody" Version="4.2.1">
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
